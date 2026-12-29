@@ -17,7 +17,7 @@ const sameEmail=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.trim().toLowe
 const receiptKey=async id=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id))),b=>b.toString(16).padStart(2,'0')).join('');
 function single(files,label){if(files.length>1)throw new DriveError('Terdapat lebih daripada satu '+label+'. Jangan padam atau tulis ganti sebelum menyemak Google Drive.');return files[0]||null;}
 export class DriveStore {
-  constructor(token,fetchFn=(url,options)=>fetch(url,options)){this.token=token;this.fetchFn=fetchFn;this.root=null;this.manifest=null;this.etag=null;this.receiptFolders=new Map();}
+  constructor(token,fetchFn=(url,options)=>fetch(url,options)){this.token=token;this.fetchFn=fetchFn;this.root=null;this.manifest=null;this.known=null;this.lastAttempt=null;this.receiptFolders=new Map();}
   clearToken(){this.token=null;}
   async request(url,opts={},token=this.token){
     if(!token)throw new DriveError('Sambung Google Drive semula.',401);
@@ -59,11 +59,13 @@ export class DriveStore {
     this.root=await this.folder('root','LokoKaya');
     this.manifest=single(await this.list(propQ(KIND,'records')+" and '"+escapeQ(this.root)+"' in parents"),'fail rekod LokoKaya');
     if(!this.manifest)return null;
+    const document=await this.readDocument();
+    this.known=JSON.stringify(document);
+    return document;
+  }
+  async readDocument(){
     const data=await this.request(API+'/files/'+encodeURIComponent(this.manifest.id)+'?alt=media');
-    const document=await data.json();this.etag=data.headers.get('etag');
-    // Verify the metadata version has not changed while the content was read.
-    const after=await this.metadata(this.manifest.id);
-    if(after.version!==this.manifest.version)throw this.conflict();
+    let document;try{document=await data.json()}catch{throw new DriveError('Google Drive tidak mengembalikan rekod JSON yang sah. Fail tidak diubah.')}
     if(document?.schema!==1||!Number.isSafeInteger(document.revision)||document.revision<1||!document.state)throw new DriveError('Format rekod Google Drive tidak sah. Fail tidak diubah.');
     return document;
   }
@@ -89,17 +91,32 @@ export class DriveStore {
     const blob=jsonBlob(data);
     if(blob.size>20*1024*1024)throw new DriveError('Rekod melebihi 20 MB. Eksport sandaran dahulu.');
     if(!this.manifest){
-      // Do not overwrite a file that another browser created in the meantime.
+      // Never overwrite an existing record when a concurrent initial upload may have succeeded.
       const exists=await this.list(propQ(KIND,'records')+" and '"+escapeQ(this.root)+"' in parents");
       if(exists.length)throw this.conflict();
+      this.lastAttempt=JSON.stringify(data);
       this.manifest=await this.createMedia({name:'rekod-lokokaya.json',mimeType:'application/json',parents:[this.root],appProperties:{[KIND]:'records'}},blob);
-      this.etag=null;
     }else{
-      const latest=await this.metadata(this.manifest.id);
-      if(latest.version!==this.manifest.version)throw this.conflict();
-      const r=await this.request(UPLOAD+'/files/'+encodeURIComponent(this.manifest.id)+'?'+qs({uploadType:'media',fields:itemFields}),{method:'PATCH',headers:{'Content-Type':'application/json',...(this.etag?{'If-Match':this.etag}:{})},body:blob});
-      this.manifest=await r.json();this.etag=r.headers.get('etag');
+      await this.metadata(this.manifest.id);
+      // Drive metadata versions can change independently of record contents.
+      // Compare the actual saved revision and document, not response metadata.
+      const remote=await this.readDocument(),remoteJson=JSON.stringify(remote);
+      if(remoteJson!==this.known){
+        // A previous request may have completed while its response was lost.
+        if(remoteJson===this.lastAttempt&&remote.revision===revision+1&&JSON.stringify(remote.state)===JSON.stringify(state)){
+          this.known=remoteJson;this.lastAttempt=null;return remote.revision;
+        }
+        throw this.conflict();
+      }
+      if(remote.revision!==revision)throw this.conflict();
+      this.lastAttempt=JSON.stringify(data);
+      const r=await this.request(UPLOAD+'/files/'+encodeURIComponent(this.manifest.id)+'?'+qs({uploadType:'media',fields:itemFields}),{method:'PATCH',headers:{'Content-Type':'application/json'},body:blob});
+      const updated=await r.json();if(updated.id!==this.manifest.id)throw new DriveError('Pengenal fail yang dikemas kini tidak sepadan.');
+      this.manifest=updated;
     }
+    const saved=await this.readDocument();
+    if(JSON.stringify(saved)!==JSON.stringify(data))throw this.conflict();
+    this.known=JSON.stringify(saved);this.lastAttempt=null;
     return data.revision;
   }
   async receipts(){

@@ -55,6 +55,8 @@ const dummy={version:1,months:{'2026-12':[]},incomes:{},selected:'2026-12'};
 assert.equal(await store.save(dummy,0),1);
 const other=new DriveStore('test-token',fetchMock);
 assert.deepEqual((await other.open()).state,dummy);
+// Drive can change metadata versions independently of the JSON record.
+db.get(store.manifest.id).f.version='10';
 assert.equal(await store.save({...dummy,selected:'2027-01'},1),2);
 await assert.rejects(()=>other.save(dummy,1),e=>e.status===412);
 const file=new Blob(['dummy receipt text'],{type:'application/pdf'});

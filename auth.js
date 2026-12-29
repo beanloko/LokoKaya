@@ -1,6 +1,6 @@
 // Public Firebase Web SDK configuration. Firestore server rules still enforce
 // owner-only access. Firestore is read solely as access gate and migration source.
-import {DriveStore,DRIVE_SCOPE} from './drive.js?v=drive2';
+import {DriveStore,DRIVE_SCOPE} from './drive.js?v=drive3';
 const config={
   apiKey:"AIzaSyCGiG7yKh-XrhWEpwy7Ifu5b2P74f4YTk4",
   authDomain:"lokokaya-737c3.firebaseapp.com",
