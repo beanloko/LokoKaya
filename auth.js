@@ -40,7 +40,7 @@ try {
   const active=()=>!!ownerUid&&auth.currentUser?.uid===ownerUid;
   async function loadScripts(){
     for(const name of ['data.js','core.js','finance.js','receipt.js','app.js']){
-      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./'+name+'?v=drive1';s.onload=resolve;s.onerror=()=>reject(Error('Gagal memuatkan '+name));document.head.append(s)});
+      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./'+name+'?v=ocr1';s.onload=resolve;s.onerror=()=>reject(Error('Gagal memuatkan '+name));document.head.append(s)});
     }
   }
   function makeBridge(initial,revision){

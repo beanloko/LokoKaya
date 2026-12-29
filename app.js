@@ -151,7 +151,7 @@ $('receiptFile').addEventListener('change',async()=>{
   set('receiptScanStatus','Menyediakan bacaan resit secara tempatan…');
   const result=await scanReceipt(file,msg=>{if(receiptToken===token)set('receiptScanStatus',msg)});
   if(receiptToken===token){$('receiptText').value=result.slice(0,28000);fillReceipt(result)}
- }catch(err){if(receiptToken===token)set('receiptScanStatus','OCR tidak dapat membaca fail ini. Sila isi maklumat secara manual atau tampal teks resit.')}
+ }catch(err){if(receiptToken===token)set('receiptScanStatus',err.message==='Modul OCR tidak dapat dimuatkan.'?'Modul OCR gagal dimuatkan. Muat semula halaman dan cuba lagi. Anda juga boleh isi maklumat secara manual.':err.message==='OCR mengambil masa terlalu lama.'?'OCR mengambil masa terlalu lama. Cuba gambar yang lebih kecil atau jelas, atau isi maklumat secara manual.':'OCR tidak dapat membaca fail ini. Sila isi maklumat secara manual atau tampal teks resit.')}
  finally{if(receiptToken===token){receiptScanRunning=false;$('receiptFile').disabled=false;$('saveReceipt').disabled=false}}
 });
 $('parseText').onclick=()=>fillReceipt($('receiptText').value);

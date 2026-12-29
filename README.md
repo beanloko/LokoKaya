@@ -4,7 +4,7 @@ Pengurus bajet bulanan dengan rekod perbelanjaan, komitmen berulang, pendapatan,
 
 ## Cara jalankan
 
-Klon atau muat turun repositori ini. Pasang Node.js 20+ dan Python 3. Jalankan di folder projek:
+Klon atau muat turun repositori ini. Aset OCR dan PDF yang diperlukan disertakan dalam `vendor/` supaya GitHub Pages boleh menggunakannya terus. Untuk menjana semula aset daripada pakej asal, pasang Node.js 20+ dan jalankan di folder projek:
 
 ```sh
 npm install
@@ -33,7 +33,7 @@ Jika fail rekod Drive belum ada, data lama yang boleh dibaca daripada Firestore 
 
 Aplikasi memerlukan internet. Token Drive hanya berada dalam memori sesi dan mungkin tamat; sambung semula dengan akaun Google yang sama untuk menyimpan perubahan tertunda. Aplikasi membaca semula kandungan JSON sebelum dan selepas menulis untuk mengesan konflik perubahan kandungan, tetapi Google Drive bukan pangkalan data transaksi. Elakkan mengedit dari dua peranti pada masa yang sama. Eksport sandaran jika ada kegagalan penyegerakan sebelum menutup aplikasi. Had set rekod ialah 20 MB; resit hingga 12 MB. Simpanan automatik berjalan semasa aplikasi terbuka dan talian tersedia. Tiada bil Firebase berbayar ditambahkan.
 
-OCR berjalan dalam pelayar dengan Tesseract.js dan PDF.js. Semak segala bacaan resit sebelum mengesahkan penyimpanan. Cadangan bayaran ialah alat perancangan, bukan arahan pembayaran; jika ansuran tidak mampu dibayar, berbincang dengan penerima atau bank.
+OCR berjalan dalam pelayar dengan Tesseract.js dan PDF.js. Fail WASM, model Latin/Inggeris, worker dan lesen disertakan dalam `vendor/`; pemprosesan medan menyokong label Bahasa Melayu dan Inggeris. Gambar perlu jelas dan PDF yang dilindungi kata laluan mungkin tidak dapat dibaca. Semak segala bacaan resit sebelum mengesahkan penyimpanan. Cadangan bayaran ialah alat perancangan, bukan arahan pembayaran; jika ansuran tidak mampu dibayar, berbincang dengan penerima atau bank.
 
 ## Struktur
 
@@ -48,3 +48,5 @@ OCR berjalan dalam pelayar dengan Tesseract.js dan PDF.js. Semak segala bacaan r
 ## Ujian setempat
 
 Jalankan `node tests/drive.test.mjs` untuk ujian Drive menggunakan API olok-olok; pengesahan OAuth sebenar dan Drive API mesti diuji sebelum deploy.
+
+Ujian pelayar OCR: buka `tests/ocr-browser.html` pada pelayan HTTP yang sama. Ujian menggunakan resit rekaan sahaja dan tidak mengakses Google Drive atau Firebase.

@@ -26,17 +26,20 @@ const ReceiptStorage={
  async put(id,file,month){return window.LokoKayaCloud.putReceipt(id,file,month,file.name)},
  async get(id){return window.LokoKayaCloud.getReceipt(id)}
 };
+// Resolve assets relative to this script, including when used by a test page.
+const receiptAssetBase=typeof document!=='undefined'&&document.currentScript?.src?new URL('.',document.currentScript.src).href:null;
+const receiptAsset=path=>new URL(path,receiptAssetBase||location.href).href;
 let ocrLibPromise=null;
-function loadOcr(){if(window.Tesseract)return Promise.resolve(window.Tesseract);if(!ocrLibPromise)ocrLibPromise=new Promise((res,rej)=>{const s=document.createElement('script');s.src='./vendor/ocr/tesseract.min.js';s.onload=()=>res(window.Tesseract);s.onerror=()=>{ocrLibPromise=null;rej(Error('Modul OCR tidak dapat dimuatkan.'))};document.head.append(s)});return ocrLibPromise}
+function loadOcr(){if(window.Tesseract)return Promise.resolve(window.Tesseract);if(!ocrLibPromise)ocrLibPromise=new Promise((res,rej)=>{const s=document.createElement('script');s.src=receiptAsset('vendor/ocr/tesseract.min.js')+'?v=ocr1';s.onload=()=>res(window.Tesseract);s.onerror=()=>{ocrLibPromise=null;rej(Error('Modul OCR tidak dapat dimuatkan.'))};document.head.append(s)});return ocrLibPromise}
 async function scanReceipt(file,onProgress){
- const base=new URL('./vendor/ocr/',location.href).href;
+ const base=receiptAsset('vendor/ocr/');
  let worker=null,pdf=null,canvas=null;
  try{
   const deadline=(promise,ms)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('OCR mengambil masa terlalu lama.')),ms);promise.then(v=>{clearTimeout(timer);resolve(v)},e=>{clearTimeout(timer);reject(e)})});
   const api=async()=>{if(worker)return worker;const Tesseract=await loadOcr();let timedOut=false;const pending=Tesseract.createWorker('eng',1,{workerPath:base+'worker.min.js',workerBlobURL:false,corePath:base+'tesseract-core-lstm.js',langPath:base,gzip:true,cacheMethod:'none',errorHandler:()=>{},logger:m=>{if(m.status==='recognizing text')onProgress('Membaca teks… '+Math.round(m.progress*100)+'%');else if(m.status==='loading language traineddata')onProgress('Memuatkan model bahasa…');else onProgress('Menyediakan OCR…')}});pending.then(w=>{if(timedOut)w.terminate()}).catch(()=>{});try{worker=await deadline(pending,40000)}catch(e){timedOut=true;throw e}return worker};
   const recognize=async(input)=>{let w=await api();const result=await deadline(w.recognize(input),45000);return result.data.text||''};
   if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){
-   onProgress('Membaca dokumen PDF…');const lib=await import('./vendor/pdf/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf/pdf.worker.min.mjs',location.href).href;
+   onProgress('Membaca dokumen PDF…');const lib=await import(receiptAsset('vendor/pdf/pdf.min.mjs'));lib.GlobalWorkerOptions.workerSrc=receiptAsset('vendor/pdf/pdf.worker.min.mjs');
    pdf=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;let text='';
    for(let i=1;i<=Math.min(pdf.numPages,3);i++){
     const page=await pdf.getPage(i),content=await page.getTextContent();
