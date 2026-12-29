@@ -24,3 +24,39 @@ dialog{border:none;border-radius:17px;padding:0;width:min(520px,calc(100vw - 28p
 .auth-card #authStatus{min-height:42px}
 .sync-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;padding:12px 15px;border-radius:10px;border:1px solid var(--line);color:var(--dark);font-size:14px;background:#fff}
 .sync-banner[data-state="error"]{background:#fff5eb;border-color:#ecd3b9;color:#8a4716}
+
+/* Monthly payment statement / print-only layout. */
+.record-actions{flex-wrap:wrap}
+.carry-tag{display:inline-block;margin:.2rem .1rem .2rem .4rem;border-radius:5px;padding:2px 6px;background:#fff0d9;color:#875009;font-size:11px;font-weight:650}
+.report-panel{margin:20px 0;padding:24px;scroll-margin-top:16px}
+.report-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin-bottom:18px}
+.report-heading h2{font-size:23px;margin:0 0 5px}
+.report-month{font-size:16px;margin:0 0 18px;color:#496357}
+.report-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.report-stat{padding:12px;border:1px solid #d9e5df;border-radius:9px;background:#f7faf8;overflow-wrap:anywhere}
+.report-stat span,.payment-report-table small{display:block;font-size:12px;color:#53645b}
+.report-stat strong{display:block;font-size:19px;margin-top:5px;font-variant-numeric:tabular-nums;color:#163e2d}
+.report-note{font-size:12px;color:#53645b;margin:10px 0 16px}
+.report-table-wrap{overflow-x:auto}
+.payment-report-table{width:100%;border-collapse:collapse;min-width:620px}
+.payment-report-table th,.payment-report-table td{text-align:left;padding:9px 8px;vertical-align:top;overflow-wrap:anywhere}
+.payment-report-table .report-money{white-space:nowrap;font-variant-numeric:tabular-nums}
+.payment-report-table small{margin-top:3px}
+#printReport{display:none}
+@media(max-width:600px){.report-panel{padding:15px}.report-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.report-stat strong{font-size:16px}.report-actions{justify-content:flex-start}}
+@page{size:A4 landscape;margin:12mm}
+@media print{
+ body.printing-report{background:#fff!important;color:#111!important;font-size:10pt}
+ body.printing-report>:not(#printReport){display:none!important}
+ body.printing-report #printReport{display:block!important;width:100%;margin:0}
+ #printReport .report-heading h2{font-size:18pt}
+ #printReport .report-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;break-inside:avoid}
+ #printReport .report-stat{background:none;padding:7px;border:1px solid #bbb}
+ #printReport .report-stat strong{font-size:14pt;color:#111}
+ #printReport .report-table-wrap{overflow:visible}
+ #printReport .payment-report-table{min-width:0;width:100%;font-size:9pt;table-layout:auto}
+ #printReport .payment-report-table th,#printReport .payment-report-table td{padding:5px 6px;border-bottom:1px solid #bbb;color:#111;white-space:normal}
+ #printReport thead{display:table-header-group}
+ #printReport tfoot{display:table-row-group}
+ #printReport tr{break-inside:avoid;page-break-inside:avoid}
+}

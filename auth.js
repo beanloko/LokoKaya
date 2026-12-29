@@ -39,8 +39,8 @@ try {
   }
   const active=()=>!!ownerUid&&auth.currentUser?.uid===ownerUid;
   async function loadScripts(){
-    for(const name of ['data.js','core.js','finance.js','receipt.js','app.js']){
-      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./'+name+'?v=ocr1';s.onload=resolve;s.onerror=()=>reject(Error('Gagal memuatkan '+name));document.head.append(s)});
+    for(const name of ['data.js','core.js','finance.js','receipt.js','carry.js','report.js','app.js']){
+      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./'+name+'?v=ledger1';s.onload=resolve;s.onerror=()=>reject(Error('Gagal memuatkan '+name));document.head.append(s)});
     }
   }
   function makeBridge(initial,revision){
@@ -138,6 +138,7 @@ try {
       if(!existing){bridge.queue(window.LokoKayaGetState());if(!await bridge.flush())throw Error('Pemindahan rekod belum selesai.');}
       else status('Rekod peribadi dimuatkan daripada Google Drive.');
       bridge.ready();
+      if(bridge.dirty())await bridge.flush();
       byId('driveFolder').href='https://drive.google.com/drive/folders/'+encodeURIComponent(store.root);
       tell('Memeriksa fail resit daripada versi lama…');
       const migration=await window.LokoKayaMigrateReceipts().catch(()=>({missing:0,failed:1}));

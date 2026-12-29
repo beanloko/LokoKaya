@@ -50,3 +50,11 @@ OCR berjalan dalam pelayar dengan Tesseract.js dan PDF.js. Fail WASM, model Lati
 Jalankan `node tests/drive.test.mjs` untuk ujian Drive menggunakan API olok-olok; pengesahan OAuth sebenar dan Drive API mesti diuji sebelum deploy.
 
 Ujian pelayar OCR: buka `tests/ocr-browser.html` pada pelayan HTTP yang sama. Ujian menggunakan resit rekaan sahaja dan tidak mengakses Google Drive atau Firebase.
+
+## Laporan bayaran dan baki tertunggak
+
+- Pilih bulan, klik **Laporan bayaran** untuk melihat peruntukan, bayaran, baki sebenar, serta tunggakan dibawa masuk/keluar. Klik **Cetak / Simpan PDF** dan pilih destinasi Simpan sebagai PDF dalam dialog cetak pelayar.
+- Apabila bulan berikut dicipta, baki belum lunas dibawa dengan pautan kepada rekod asal. Komitmen wajib bulan baharu merupakan bil berasingan. Bayaran dan resit asal tidak disalin.
+- Pembayaran atau pembetulan bulan terdahulu mengira semula baki bulan berikutnya; rekod dengan bayaran, resit atau catatan sejarah kekal. Bulan lama menunjukkan baki penutup bulan tersebut, bukan baki hari ini.
+- Jika rekod lama pernah disalin secara manual atau menggunakan fungsi salin terdahulu, aplikasi tidak meneka sama ada rekod tersebut bil baharu atau hutang yang sama. Semak rekod lama sebelum menyatukan mana-mana pendua.
+- Ujian kiraan: `node --test tests/carry.test.cjs tests/drive.test.mjs`. Halaman `tests/ledger-browser.html` menggunakan data rekaan untuk menguji laporan dan mod cetak tanpa mengakses Google Drive.

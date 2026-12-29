@@ -18,7 +18,7 @@ function sanitize(s){
    const bounded=(v,n)=>typeof v==='string'?v.slice(0,n):'';
    const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:'';
    const receipts=Array.isArray(r.receipts)?r.receipts.filter(a=>a&&typeof a.id==='string'&&Number.isSafeInteger(a.amount)&&a.amount>=0).slice(0,1000).map(a=>({id:bounded(a.id,140),name:bounded(a.name,250),amount:a.amount,date:validDate(a.date),reference:bounded(a.reference,100),mode:a.mode==='existing'?'existing':'new'})):[];
-   return {id:typeof r.id==='string'&&r.id.length<150?r.id:uid(),description:r.description.slice(0,150),category:r.category.slice(0,80),amount:r.amount,paid:r.paid,date:validDate(r.date),notes:bounded(r.notes,500),reference:bounded(r.reference,100),dueDate:validDate(r.dueDate),priority:defaultPriority(r),partialAllowed:r.partialAllowed===true,mandatoryKey:bounded(r.mandatoryKey,80),receipts}
+   return {id:typeof r.id==='string'&&r.id.length<150?r.id:uid(),description:r.description.slice(0,150),category:r.category.slice(0,80),amount:r.amount,paid:r.paid,date:validDate(r.date),notes:bounded(r.notes,500),reference:bounded(r.reference,100),dueDate:validDate(r.dueDate),priority:defaultPriority(r),partialAllowed:r.partialAllowed===true,mandatoryKey:bounded(r.mandatoryKey,80),receipts,...(validMonth(r.carryFromMonth)&&typeof r.carryFromId==='string'&&r.carryFromId.length>0&&r.carryFromId.length<150?{carryFromMonth:r.carryFromMonth,carryFromId:r.carryFromId}:{})}
   });
  }
  const incomes={};for(const k of ks){const d=s.incomes?.[k];const clean=v=>Number.isSafeInteger(v)&&v>=0&&v<=9999999900?v:null;if(d)incomes[k]={salary:clean(d.salary),extra:clean(d.extra)}}
@@ -31,7 +31,7 @@ if(cloud.initial!==null)state=sanitize(cloud.initial);
 let editing=null,deleting=null;
 const rows=()=>state.months[state.selected];
 const income=()=>state.incomes[state.selected]||emptyIncome();
-function persist(){return cloud.queue(state)}
+function persist(){reconcileCarry(state,uid);return cloud.queue(state)}
 
 function toast(message){let el=$('toast');el.textContent=message;el.hidden=false;clearTimeout(toast.timeout);toast.timeout=setTimeout(()=>el.hidden=true,3300)}
 const formatMoney=money;
@@ -56,7 +56,7 @@ function renderIncome(){
 }
 function renderSummary(){
  let r=rows(),s=calculate(r),percent=s.amount?Math.min(100,Math.round(s.applied/s.amount*100)):0;
- set('monthTitle',formatMonth(state.selected));set('totalAmount',money(s.amount));set('entryCount',r.length+' rekod perbelanjaan');set('totalPaid',money(s.paid));set('paidCaption',s.completed+' daripada '+r.length+' rekod selesai');set('totalBalance',money(s.balance));set('balanceCaption',s.balance<0?'Lebihan bayaran bersih':'Baki peruntukan selepas bayaran');document.querySelector('.metric.balance').classList.toggle('negative',s.balance<0);
+ set('monthTitle',formatMonth(state.selected));set('totalAmount',money(s.amount));set('entryCount',r.length+' rekod perbelanjaan');set('totalPaid',money(s.paid));set('paidCaption',s.completed+' daripada '+r.length+' rekod selesai');set('totalBalance',money(s.unpaid));set('balanceCaption','Baki belum selesai pada bulan ini');document.querySelector('.metric.balance').classList.toggle('negative',s.unpaid>0);
  set('progressPercent',s.amount?percent+'%':'—');$('progressBar').style.width=percent+'%';$('progress').setAttribute('aria-valuenow',percent);set('progressPaid',money(s.applied));set('progressUnpaid',money(s.unpaid));set('completedCount',s.completed);set('pendingCount',s.pending);set('excess',money(s.excess)); 
  set('countAll',r.length);set('countDone',s.completed);set('countPending',s.pending);renderIncome();
  const chart=$('categoryChart');chart.replaceChildren();const cats=categoryTotals(r);
@@ -77,48 +77,52 @@ function renderRows(){
  const results=filteredRows(), table=$('expenseRows'),s=calculate(results);table.replaceChildren();
  set('filterCount',results.length+' daripada '+rows().length+' rekod');syncTabs();
  for(const r of results){
-  let tr=document.createElement('tr'),first=cell(tr,'','description'),label=document.createElement('span');label.textContent=r.description;first.append(label);if(r.mandatoryKey){const tag=document.createElement('span');tag.className='mandatory-tag';tag.textContent='Wajib';first.append(tag)}let cat=document.createElement('span');cat.className='category-label';cat.textContent=r.category;first.append(cat);
+  let tr=document.createElement('tr'),first=cell(tr,'','description'),label=document.createElement('span');label.textContent=r.description;first.append(label);if(r.mandatoryKey){const tag=document.createElement('span');tag.className='mandatory-tag';tag.textContent='Wajib';first.append(tag)}if(isCarry(r)){const tag=document.createElement('span');tag.className='carry-tag';tag.textContent='Tunggakan · '+formatMonth(r.carryFromMonth);first.append(tag)}let cat=document.createElement('span');cat.className='category-label';cat.textContent=r.category;first.append(cat);
   if(r.notes){first.title='Catatan: '+r.notes}
-  cell(tr,money(r.amount),'money');cell(tr,money(r.paid),'money');cell(tr,money(r.amount-r.paid),'money '+(r.amount>r.paid?'due':r.amount<r.paid?'over':''));
+  cell(tr,money(r.amount),'money');cell(tr,money(r.paid),'money');cell(tr,money(balanceDue(r)),'money '+(r.amount>r.paid?'due':''));
   const stat=cell(tr,'');const badge=document.createElement('span');badge.className='status '+statusOf(r);badge.textContent=statusNames[statusOf(r)];stat.append(badge);
   const dateCell=cell(tr,formatDate(r.date),'date-cell');if(r.reference){const ref=document.createElement('span');ref.className='record-ref';ref.textContent='Ref: '+r.reference;dateCell.append(ref)}const td=cell(tr,'');let actions=document.createElement('div');actions.className='actions';
   if(r.paid<r.amount)actions.append(action('Bayar',()=>openEdit(r,true)));
-  actions.append(action('Resit'+(r.receipts?.length?' ('+r.receipts.length+')':''),()=>openReceipt(r)),action('Sunting',()=>openEdit(r)),action('Padam',()=>openDelete(r),'delete'));td.append(actions);table.append(tr)
+  actions.append(action('Resit'+(r.receipts?.length?' ('+r.receipts.length+')':''),()=>openReceipt(r)),action('Sunting',()=>openEdit(r)));if(isCarry(r))actions.append(action('Asal',()=>{state.selected=r.carryFromMonth;persist();refresh(true)}));else actions.append(action('Padam',()=>openDelete(r),'delete'));td.append(actions);table.append(tr)
  }
  if(!results.length){const tr=document.createElement('tr'),td=cell(tr,'Tiada rekod untuk dipaparkan.','empty');td.colSpan=7;table.append(tr)}
- set('filteredAmount',money(s.amount));set('filteredPaid',money(s.paid));set('filteredBalance',money(s.balance))
+ set('filteredAmount',money(s.amount));set('filteredPaid',money(s.paid));set('filteredBalance',money(s.unpaid))
 }
 function refresh(resetFilters=false){
  const picker=$('monthPicker');setOptions(picker,Object.keys(state.months).sort().reverse().map(k=>[k,formatMonth(k)]),state.selected,false);
  const cats=[...new Set(rows().map(r=>r.category))].sort((a,b)=>a.localeCompare(b));setOptions($('categoryFilter'),cats.map(c=>[c,c]),resetFilters?'':$('categoryFilter').value,true);
  if(resetFilters){$('search').value='';$('statusFilter').value=''}
- $('categoriesList').replaceChildren(...allCategories().map(c=>new Option(c,c)));const i=income();$('salaryInput').value=i.salary===null||i.salary===undefined?'':(i.salary/100).toFixed(2);$('extraInput').value=i.extra===null||i.extra===undefined?'':(i.extra/100).toFixed(2);renderSummary();renderRows()
+ $('categoriesList').replaceChildren(...allCategories().map(c=>new Option(c,c)));const i=income();$('salaryInput').value=i.salary===null||i.salary===undefined?'':(i.salary/100).toFixed(2);$('extraInput').value=i.extra===null||i.extra===undefined?'':(i.extra/100).toFixed(2);renderSummary();renderRows();refreshReport()
 }
+function refreshReport(){if(!$('reportPanel').hidden)renderPaymentReport($('reportDocument'),rows(),state.selected,formatMonth,money,formatDate)}
+$('openReport').onclick=()=>{$('reportPanel').hidden=false;refreshReport();$('reportPanel').scrollIntoView({behavior:'smooth',block:'start'})};
+$('closeReport').onclick=()=>{$('reportPanel').hidden=true;$('openReport').focus()};
+$('printPayment').onclick=()=>{refreshReport();printPaymentReport($('reportDocument'),state.selected)};
 function openEdit(r=null,pay=false){
  editing=r?.id||null;$('dialogTitle').textContent=pay?'Rekod bayaran':r?'Sunting rekod':'Tambah rekod';
  $('description').value=r?.description||'';$('category').value=r?.category||'';$('amount').value=r?(r.amount/100).toFixed(2):'';
  $('paid').value=r?((pay?r.amount:r.paid)/100).toFixed(2):'0.00';$('date').value=pay?today():r?.date||'';$('notes').value=r?.notes||'';$('reference').value=r?.reference||'';$('priority').value=r?defaultPriority(r):'flexible';$('dueDate').value=r?.dueDate||'';$('partialAllowed').checked=r?.partialAllowed===true;$('recurring').checked=!!r?.mandatoryKey;
- showEditBalance();$('editDialog').showModal();if(pay)$('paid').focus();else $('description').focus()
+ const carried=isCarry(r);for(const id of ['description','category','amount','dueDate'])$(id).readOnly=carried;$('priority').disabled=carried;$('recurring').disabled=carried;$('editCarryNote').hidden=!carried;showEditBalance();$('editDialog').showModal();if(pay)$('paid').focus();else $('description').focus()
 }
-function showEditBalance(){set('editBalance',money(toCents($('amount').value)-toCents($('paid').value)))}
-function openDelete(r){deleting=r.id;set('deleteMessage','Rekod “'+r.description+'” akan dipadam daripada '+formatMonth(state.selected)+'.');$('deleteDialog').showModal()}
+function showEditBalance(){set('editBalance',money(Math.max(0,toCents($('amount').value)-toCents($('paid').value))))}
+function openDelete(r){if(isCarry(r))return;if(carryDependents(state,state.selected,r.id).some(d=>hasCarryActivity(d.row))){toast('Rekod ini mempunyai bayaran atau catatan bulan seterusnya. Semak rekod tunggakan dahulu.');return}deleting=r.id;set('deleteMessage','Rekod “'+r.description+'” akan dipadam daripada '+formatMonth(state.selected)+'.');$('deleteDialog').showModal()}
 $('expenseForm').addEventListener('submit',e=>{e.preventDefault();let description=$('description').value.trim(),category=$('category').value.trim();if(!description||!category){toast('Sila isi butiran dan kategori.');return}
  const previous=rows().find(r=>r.id===editing);
- const record={...previous,id:editing||uid(),description,category,amount:toCents($('amount').value),paid:toCents($('paid').value),date:$('date').value,notes:$('notes').value.trim(),reference:$('reference').value.trim(),priority:$('priority').value,dueDate:$('dueDate').value,partialAllowed:$('partialAllowed').checked,mandatoryKey:$('recurring').checked?(previous?.mandatoryKey||'recurring-'+uid()):'',receipts:previous?.receipts||[]};if(editing){const idx=rows().findIndex(r=>r.id===editing);if(idx>=0)rows()[idx]=record}else rows().push(record);
+ const record={...previous,id:editing||uid(),description,category,amount:isCarry(previous)?previous.amount:toCents($('amount').value),paid:toCents($('paid').value),date:$('date').value,notes:$('notes').value.trim(),reference:$('reference').value.trim(),priority:$('priority').value,dueDate:$('dueDate').value,partialAllowed:$('partialAllowed').checked,mandatoryKey:!isCarry(previous)&&$('recurring').checked?(previous?.mandatoryKey||'recurring-'+uid()):'',receipts:previous?.receipts||[]};if(editing){const idx=rows().findIndex(r=>r.id===editing);if(idx>=0)rows()[idx]=record}else rows().push(record);
  persist();refresh();$('editDialog').close();toast('Rekod dikemas kini. Semak status penyegerakan.')});
-$('deleteForm').addEventListener('submit',e=>{e.preventDefault();state.months[state.selected]=rows().filter(r=>r.id!==deleting);persist();refresh();$('deleteDialog').close();toast('Rekod dipadam daripada paparan. Semak status penyegerakan.')});
+$('deleteForm').addEventListener('submit',e=>{e.preventDefault();const origin=state.selected;const dependents=carryDependents(state,origin,deleting);if(dependents.some(d=>hasCarryActivity(d.row))){$('deleteDialog').close();toast('Rekod tidak boleh dipadam kerana terdapat rekod bayaran atau catatan selepas bulan asal.');return}for(const d of dependents)state.months[d.month]=state.months[d.month].filter(r=>r!==d.row);state.months[origin]=rows().filter(r=>r.id!==deleting);persist();refresh();$('deleteDialog').close();toast('Rekod dipadam daripada paparan. Semak status penyegerakan.')});
 $('addRow').onclick=()=>openEdit();$('amount').oninput=showEditBalance;$('paid').oninput=showEditBalance;
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
 $('monthPicker').onchange=e=>{state.selected=e.target.value;persist();refresh(true)};
-$('newMonth').onclick=()=>{let [year,month]=state.selected.split('-').map(Number);month++;if(month>12){month=1;year++}$('newMonthValue').value=year+'-'+String(month).padStart(2,'0');$('copyMonth').checked=true;set('monthError','');$('monthDialog').showModal()};
+$('newMonth').onclick=()=>{let [year,month]=state.selected.split('-').map(Number);month++;if(month>12){month=1;year++}$('newMonthValue').value=year+'-'+String(month).padStart(2,'0');$('copyMonth').checked=false;set('monthError','');$('monthDialog').showModal()};
 $('monthForm').addEventListener('submit',e=>{e.preventDefault();let k=$('newMonthValue').value;if(!validMonth(k)){set('monthError','Sila pilih bulan yang sah.');return}if(state.months[k]){set('monthError','Bulan ini sudah wujud. Pilih melalui senarai bulan.');return}
- const resetForMonth=r=>({...r,id:uid(),paid:0,date:'',reference:'',receipts:[],dueDate:'',partialAllowed:false});let copied=$('copyMonth').checked?rows().map(resetForMonth):[];const recurring=rows().filter(r=>r.mandatoryKey).map(resetForMonth);state.months[k]=ensureMandatory(copied,recurring);state.incomes[k]=emptyIncome();state.selected=k;persist();refresh(true);$('monthDialog').close();toast('Bulan baharu dicipta. Semak status penyegerakan.')});
+ createLedgerMonth(state,k,$('copyMonth').checked,uid);persist();refresh(true);$('monthDialog').close();toast('Bulan baharu dicipta. Semak status penyegerakan.')});
 ['search','categoryFilter','statusFilter'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',renderRows));
 document.querySelectorAll('.ptab').forEach(b=>b.addEventListener('click',()=>{$('statusFilter').value=b.dataset.status;$('categoryFilter').value='';$('search').value='';renderRows()}));
 for(const [id,field] of [['salaryInput','salary'],['extraInput','extra']])$(id).addEventListener('input',()=>{const el=$(id);if(!el.validity.valid)return;state.incomes[state.selected]={...income(),[field]:el.value===''?null:toCents(el.value)};persist();renderIncome()});
 function download(name,contents,type){const url=URL.createObjectURL(new Blob([contents],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function csvField(value){let s=String(value??'');if(/^[=+\-@\t\r]/.test(s)&&!/^-?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
-$('exportCsv').onclick=()=>{let r=rows();const values=[['Bulan','Kategori','Butiran','Peruntukan (RM)','Dibayar (RM)','Baki (RM)','Status','Tarikh bayar','No. rujukan','Catatan'],...r.map(x=>[state.selected,x.category,x.description,(x.amount/100).toFixed(2),(x.paid/100).toFixed(2),((x.amount-x.paid)/100).toFixed(2),statusNames[statusOf(x)],x.date,x.reference||'',x.notes])];let s=calculate(r);values.push(['','','JUMLAH',(s.amount/100).toFixed(2),(s.paid/100).toFixed(2),(s.balance/100).toFixed(2),'','','','']);download('belanja-'+state.selected+'.csv','\uFEFF'+values.map(v=>v.map(csvField).join(',')).join('\r\n'),'text/csv;charset=utf-8');toast('Eksport CSV disediakan.')};
+$('exportCsv').onclick=()=>{let r=rows();const values=[['Bulan','Kategori','Butiran','Peruntukan (RM)','Dibayar (RM)','Baki (RM)','Status','Tarikh bayar','No. rujukan','Catatan'],...r.map(x=>[state.selected,x.category,x.description,(x.amount/100).toFixed(2),(x.paid/100).toFixed(2),(balanceDue(x)/100).toFixed(2),statusNames[statusOf(x)],x.date,x.reference||'',x.notes])];let s=calculate(r);values.push(['','','JUMLAH',(s.amount/100).toFixed(2),(s.paid/100).toFixed(2),(s.unpaid/100).toFixed(2),'','','','']);download('belanja-'+state.selected+'.csv','\uFEFF'+values.map(v=>v.map(csvField).join(',')).join('\r\n'),'text/csv;charset=utf-8');toast('Eksport CSV disediakan.')};
 $('backup').onclick=()=>download('lokokaya-sandaran-'+today()+'.json',JSON.stringify(state,null,2),'application/json');
 $('restore').onclick=()=>$('restoreFile').click();
 $('restoreFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>20*1024*1024)throw Error('Fail terlalu besar.');const restored=sanitize(JSON.parse(await file.text()));if(!confirm('Pulihkan sandaran ini? Semua rekod dalam akaun LokoKaya anda akan digantikan.'))return;state=restored;state.december2026Imported=true;state.mandatoryV1=true;persist();refresh(true);toast('Sandaran dimuatkan. Semak status penyegerakan.')}catch(err){toast('Gagal memulihkan: '+err.message)}finally{e.target.value=''}};
@@ -135,7 +139,7 @@ function openReceipt(r){
  if(receiptUrl){URL.revokeObjectURL(receiptUrl);receiptUrl=null}
  $('receiptForm').reset();$('receiptFile').disabled=false;$('saveReceipt').disabled=false;$('receiptPreview').replaceChildren();
  $('receiptMode').value=r.paid>=r.amount?'existing':'new';set('receiptError','');set('receiptScanStatus','Pilih resit untuk dibaca secara automatik.');
- set('receiptItem',r.description+'  |  Baki '+money(r.amount-r.paid));renderReceiptHistory(r);$('receiptDialog').showModal()
+ set('receiptItem',r.description+'  |  Baki '+money(balanceDue(r)));renderReceiptHistory(r);$('receiptDialog').showModal()
 }
 function fillReceipt(text){
  const data=receiptFields(text);$('receiptAmount').value=data.amount===null?'':(data.amount/100).toFixed(2);$('receiptDate').value=data.date;$('receiptReference').value=data.reference;$('receiptConfirm').checked=false;
@@ -169,6 +173,7 @@ $('receiptForm').addEventListener('submit',async e=>{
  catch{set('receiptError','Fail tidak dapat disimpan dalam Google Drive. Semak sambungan, kebenaran dan ruang storan. Bayaran belum ditambah.')}
  finally{$('saveReceipt').disabled=false}
 });
+if(reconcileCarry(state,uid))cloud.queue(state);
 refresh(true);
 set('storageStatus','Rekod kewangan dan fail resit asal disimpan dalam Google Drive. Sandaran JSON tidak merangkumi fail resit asal.');
 // Migrate the former public edition only after explicit confirmation from the authenticated owner.
