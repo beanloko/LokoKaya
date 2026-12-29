@@ -1,7 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const months=['Januari','Februari','Mac','April','Mei','Jun','Julai','Ogos','September','Oktober','November','Disember'];
-const key='lokokaya-public-v1';
 const defaults=()=>{const now=new Date(),k=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');return {version:1,december2026Imported:true,mandatoryV1:true,selected:k,incomes:{},months:{[k]:[]}}};
 const statusNames={paid:'Selesai',partial:'Separa',pending:'Belum bayar',over:'Lebihan'};
 const formatMonth=k=>{const [y,m]=k.split('-');return months[Number(m)-1]+' '+y};
@@ -25,12 +24,15 @@ function sanitize(s){
  const incomes={};for(const k of ks){const d=s.incomes?.[k];const clean=v=>Number.isSafeInteger(v)&&v>=0&&v<=9999999900?v:null;if(d)incomes[k]={salary:clean(d.salary),extra:clean(d.extra)}}
  return {version:1,december2026Imported:s.december2026Imported===true,mandatoryV1:s.mandatoryV1===true,selected:ks.includes(s.selected)?s.selected:ks.sort().at(-1),months:normalized,incomes}
 }
-let state=defaults(),storageError=false,seedMigrated=false;
-try{const stored=localStorage.getItem(key);if(stored){state=sanitize(JSON.parse(stored));seedMigrated=false}}catch{storageError=true}
+let state=defaults();
+const cloud=window.LokoKayaCloud;
+if(!cloud)throw Error('Akses tidak disahkan.');
+if(cloud.initial!==null)state=sanitize(cloud.initial);
 let editing=null,deleting=null;
 const rows=()=>state.months[state.selected];
 const income=()=>state.incomes[state.selected]||emptyIncome();
-function persist(){try{localStorage.setItem(key,JSON.stringify(state));storageError=false;$('storageStatus').textContent='Rekod dan resit disimpan pada peranti ini. Sandaran JSON menyimpan rekod, bukan fail resit.';return true}catch{storageError=true;$('storageStatus').textContent='Storan pelayar tidak tersedia. Simpan sandaran agar data tidak hilang.';return false}}
+function persist(){return cloud.queue(state)}
+
 function toast(message){let el=$('toast');el.textContent=message;el.hidden=false;clearTimeout(toast.timeout);toast.timeout=setTimeout(()=>el.hidden=true,3300)}
 const formatMoney=money;
 const set=(id,value)=>{$(id).textContent=value};
@@ -103,14 +105,14 @@ function openDelete(r){deleting=r.id;set('deleteMessage','Rekod “'+r.descripti
 $('expenseForm').addEventListener('submit',e=>{e.preventDefault();let description=$('description').value.trim(),category=$('category').value.trim();if(!description||!category){toast('Sila isi butiran dan kategori.');return}
  const previous=rows().find(r=>r.id===editing);
  const record={...previous,id:editing||uid(),description,category,amount:toCents($('amount').value),paid:toCents($('paid').value),date:$('date').value,notes:$('notes').value.trim(),reference:$('reference').value.trim(),priority:$('priority').value,dueDate:$('dueDate').value,partialAllowed:$('partialAllowed').checked,mandatoryKey:$('recurring').checked?(previous?.mandatoryKey||'recurring-'+uid()):'',receipts:previous?.receipts||[]};if(editing){const idx=rows().findIndex(r=>r.id===editing);if(idx>=0)rows()[idx]=record}else rows().push(record);
- persist();refresh();$('editDialog').close();toast('Rekod telah disimpan.')});
-$('deleteForm').addEventListener('submit',e=>{e.preventDefault();state.months[state.selected]=rows().filter(r=>r.id!==deleting);persist();refresh();$('deleteDialog').close();toast('Rekod telah dipadam.')});
+ persist();refresh();$('editDialog').close();toast('Rekod dikemas kini. Semak status penyegerakan.')});
+$('deleteForm').addEventListener('submit',e=>{e.preventDefault();state.months[state.selected]=rows().filter(r=>r.id!==deleting);persist();refresh();$('deleteDialog').close();toast('Rekod dipadam daripada paparan. Semak status penyegerakan.')});
 $('addRow').onclick=()=>openEdit();$('amount').oninput=showEditBalance;$('paid').oninput=showEditBalance;
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
 $('monthPicker').onchange=e=>{state.selected=e.target.value;persist();refresh(true)};
 $('newMonth').onclick=()=>{let [year,month]=state.selected.split('-').map(Number);month++;if(month>12){month=1;year++}$('newMonthValue').value=year+'-'+String(month).padStart(2,'0');$('copyMonth').checked=true;set('monthError','');$('monthDialog').showModal()};
 $('monthForm').addEventListener('submit',e=>{e.preventDefault();let k=$('newMonthValue').value;if(!validMonth(k)){set('monthError','Sila pilih bulan yang sah.');return}if(state.months[k]){set('monthError','Bulan ini sudah wujud. Pilih melalui senarai bulan.');return}
- const resetForMonth=r=>({...r,id:uid(),paid:0,date:'',reference:'',receipts:[],dueDate:'',partialAllowed:false});let copied=$('copyMonth').checked?rows().map(resetForMonth):[];const recurring=rows().filter(r=>r.mandatoryKey).map(resetForMonth);state.months[k]=ensureMandatory(copied,recurring);state.incomes[k]=emptyIncome();state.selected=k;persist();refresh(true);$('monthDialog').close();toast('Bulan baharu telah dicipta.')});
+ const resetForMonth=r=>({...r,id:uid(),paid:0,date:'',reference:'',receipts:[],dueDate:'',partialAllowed:false});let copied=$('copyMonth').checked?rows().map(resetForMonth):[];const recurring=rows().filter(r=>r.mandatoryKey).map(resetForMonth);state.months[k]=ensureMandatory(copied,recurring);state.incomes[k]=emptyIncome();state.selected=k;persist();refresh(true);$('monthDialog').close();toast('Bulan baharu dicipta. Semak status penyegerakan.')});
 ['search','categoryFilter','statusFilter'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',renderRows));
 document.querySelectorAll('.ptab').forEach(b=>b.addEventListener('click',()=>{$('statusFilter').value=b.dataset.status;$('categoryFilter').value='';$('search').value='';renderRows()}));
 for(const [id,field] of [['salaryInput','salary'],['extraInput','extra']])$(id).addEventListener('input',()=>{const el=$(id);if(!el.validity.valid)return;state.incomes[state.selected]={...income(),[field]:el.value===''?null:toCents(el.value)};persist();renderIncome()});
@@ -119,7 +121,7 @@ function csvField(value){let s=String(value??'');if(/^[=+\-@\t\r]/.test(s)&&!/^-
 $('exportCsv').onclick=()=>{let r=rows();const values=[['Bulan','Kategori','Butiran','Peruntukan (RM)','Dibayar (RM)','Baki (RM)','Status','Tarikh bayar','No. rujukan','Catatan'],...r.map(x=>[state.selected,x.category,x.description,(x.amount/100).toFixed(2),(x.paid/100).toFixed(2),((x.amount-x.paid)/100).toFixed(2),statusNames[statusOf(x)],x.date,x.reference||'',x.notes])];let s=calculate(r);values.push(['','','JUMLAH',(s.amount/100).toFixed(2),(s.paid/100).toFixed(2),(s.balance/100).toFixed(2),'','','','']);download('belanja-'+state.selected+'.csv','\uFEFF'+values.map(v=>v.map(csvField).join(',')).join('\r\n'),'text/csv;charset=utf-8');toast('Eksport CSV disediakan.')};
 $('backup').onclick=()=>download('lokokaya-sandaran-'+today()+'.json',JSON.stringify(state,null,2),'application/json');
 $('restore').onclick=()=>$('restoreFile').click();
-$('restoreFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>20*1024*1024)throw Error('Fail terlalu besar.');const restored=sanitize(JSON.parse(await file.text()));if(!confirm('Pulihkan sandaran ini? Semua rekod dalam pelayar akan digantikan.'))return;state=restored;state.december2026Imported=true;state.mandatoryV1=true;persist();refresh(true);toast('Sandaran dipulihkan.')}catch(err){toast('Gagal memulihkan: '+err.message)}finally{e.target.value=''}};
+$('restoreFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>20*1024*1024)throw Error('Fail terlalu besar.');const restored=sanitize(JSON.parse(await file.text()));if(!confirm('Pulihkan sandaran ini? Semua rekod dalam akaun LokoKaya anda akan digantikan.'))return;state=restored;state.december2026Imported=true;state.mandatoryV1=true;persist();refresh(true);toast('Sandaran dimuatkan. Semak status penyegerakan.')}catch(err){toast('Gagal memulihkan: '+err.message)}finally{e.target.value=''}};
 let receiptTarget=null,receiptToken=0,receiptUpload=null,receiptScanRunning=false,receiptUrl=null;
 function renderReceiptHistory(r){
  const history=$('receiptHistory');history.replaceChildren();
@@ -163,8 +165,26 @@ $('receiptForm').addEventListener('submit',async e=>{
  if(mode==='existing'&&amount>r.paid){set('receiptError','Jumlah resit melebihi bayaran yang sudah direkod. Pilih tambah bayaran baharu atau betulkan jumlah.');return}
  if((r.receipts||[]).some(a=>reference?a.reference?.toLowerCase()===reference.toLowerCase():a.amount===amount&&a.date===date&&a.name===file.name)){set('receiptError','Resit dengan maklumat sama sudah direkodkan untuk perbelanjaan ini.');return}
  $('saveReceipt').disabled=true;set('receiptError','');const receiptId=uid();
- try {await ReceiptStorage.put(receiptId,file);const a={id:receiptId,name:file.name,amount,date,reference,mode};r.receipts=[...(r.receipts||[]),a];if(mode==='new')r.paid+=amount;r.date=date;r.reference=reference;const saved=persist();refresh();$('receiptDialog').close();toast(saved?'Resit dan maklumat bayaran disimpan.':'Rekod dikemas kini dalam sesi ini; simpan sandaran kerana storan gagal.')}
+ try {await ReceiptStorage.put(receiptId,file);const a={id:receiptId,name:file.name,amount,date,reference,mode};r.receipts=[...(r.receipts||[]),a];if(mode==='new')r.paid+=amount;r.date=date;r.reference=reference;const saved=persist();refresh();$('receiptDialog').close();toast(saved?'Fail resit disimpan pada peranti. Rekod bayaran sedang disegerakkan.':'Rekod dikemas kini dalam sesi ini; simpan sandaran kerana penyegerakan gagal.')}
  catch{set('receiptError','Fail tidak dapat disimpan pada peranti. Semak ruang storan atau rekod bayaran secara manual.')}
  finally{$('saveReceipt').disabled=false}
 });
-refresh(true);if(seedMigrated)persist();if(storageError)set('storageStatus','Storan pelayar tidak tersedia atau sandaran tempatan tidak sah. Simpan sandaran untuk melindungi data.');
+refresh(true);
+set('storageStatus','Rekod kewangan disegerakkan ke Firebase. Fail resit asal kekal pada peranti ini; sandaran JSON tidak merangkumi fail resit asal.');
+// Migrate the former public edition only after explicit confirmation from the authenticated owner.
+if(cloud.initial===null){
+ try {
+   const old=localStorage.getItem('lokokaya-public-v1');
+   if(old){
+     const imported=sanitize(JSON.parse(old));
+     if(Object.values(imported.months).some(x=>x.length)||Object.values(imported.incomes).some(x=>x.salary!==null||x.extra!==null)){
+       if(confirm('Rekod daripada versi lama ditemui pada pelayar ini. Import ke akaun Firebase peribadi anda?')){
+         state=imported;persist();refresh(true);toast('Rekod lama dimuatkan. Semak status penyegerakan.');
+       }
+     }
+   }
+ }catch{toast('Rekod lama tidak dapat dibaca. Gunakan fail sandaran JSON.')}
+}
+
+
+window.LokoKayaReady=true;
