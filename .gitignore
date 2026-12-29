@@ -1,0 +1,8 @@
+# Keep personal data and receipt exports out of Git.
+*.zip
+*-sandaran-*.json
+*.csv
+receipts/
+.env
+node_modules/
+vendor/

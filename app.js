@@ -1,17 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const months=['Januari','Februari','Mac','April','Mei','Jun','Julai','Ogos','September','Oktober','November','Disember'];
-const key='belanja-bulanan-beanloko-v1';
-const defaults=()=>({version:1,december2026Imported:true,mandatoryV1:true,selected:'2026-12',incomes:{},months:{'2026-10':SOURCE.map(x=>({...x})),'2026-12':ensureMandatory(DECEMBER_2026.map(x=>({...x})),MANDATORY_EXPENSES)}});
-function migrateMandatory(s){if(s.mandatoryV1)return false;for(const k of Object.keys(s.months))if(k>='2026-12')s.months[k]=ensureMandatory(s.months[k],MANDATORY_EXPENSES);s.mandatoryV1=true;return true}
-function addDecemberSeed(s){
- if(s.december2026Imported)return false;
- const existing=s.months['2026-12']||[];
- const identity=r=>r.description.trim().toLocaleLowerCase('ms').replace(/\s+/g,' ')+'|'+r.amount;
- const known=new Set(existing.map(identity));
- s.months['2026-12']=[...existing,...DECEMBER_2026.filter(r=>!known.has(identity(r))).map(r=>({...r}))];
- s.december2026Imported=true;s.selected='2026-12';return true;
-}
+const key='lokokaya-public-v1';
+const defaults=()=>{const now=new Date(),k=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');return {version:1,december2026Imported:true,mandatoryV1:true,selected:k,incomes:{},months:{[k]:[]}}};
 const statusNames={paid:'Selesai',partial:'Separa',pending:'Belum bayar',over:'Lebihan'};
 const formatMonth=k=>{const [y,m]=k.split('-');return months[Number(m)-1]+' '+y};
 const validMonth=k=>typeof k==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(k);
@@ -35,7 +26,7 @@ function sanitize(s){
  return {version:1,december2026Imported:s.december2026Imported===true,mandatoryV1:s.mandatoryV1===true,selected:ks.includes(s.selected)?s.selected:ks.sort().at(-1),months:normalized,incomes}
 }
 let state=defaults(),storageError=false,seedMigrated=false;
-try{const stored=localStorage.getItem(key);if(stored){state=sanitize(JSON.parse(stored));seedMigrated=addDecemberSeed(state);seedMigrated=migrateMandatory(state)||seedMigrated}}catch{storageError=true}
+try{const stored=localStorage.getItem(key);if(stored){state=sanitize(JSON.parse(stored));seedMigrated=false}}catch{storageError=true}
 let editing=null,deleting=null;
 const rows=()=>state.months[state.selected];
 const income=()=>state.incomes[state.selected]||emptyIncome();
@@ -104,14 +95,14 @@ function refresh(resetFilters=false){
 function openEdit(r=null,pay=false){
  editing=r?.id||null;$('dialogTitle').textContent=pay?'Rekod bayaran':r?'Sunting rekod':'Tambah rekod';
  $('description').value=r?.description||'';$('category').value=r?.category||'';$('amount').value=r?(r.amount/100).toFixed(2):'';
- $('paid').value=r?((pay?r.amount:r.paid)/100).toFixed(2):'0.00';$('date').value=pay?today():r?.date||'';$('notes').value=r?.notes||'';$('reference').value=r?.reference||'';$('priority').value=r?defaultPriority(r):'flexible';$('dueDate').value=r?.dueDate||'';$('partialAllowed').checked=r?.partialAllowed===true;
+ $('paid').value=r?((pay?r.amount:r.paid)/100).toFixed(2):'0.00';$('date').value=pay?today():r?.date||'';$('notes').value=r?.notes||'';$('reference').value=r?.reference||'';$('priority').value=r?defaultPriority(r):'flexible';$('dueDate').value=r?.dueDate||'';$('partialAllowed').checked=r?.partialAllowed===true;$('recurring').checked=!!r?.mandatoryKey;
  showEditBalance();$('editDialog').showModal();if(pay)$('paid').focus();else $('description').focus()
 }
 function showEditBalance(){set('editBalance',money(toCents($('amount').value)-toCents($('paid').value)))}
 function openDelete(r){deleting=r.id;set('deleteMessage','Rekod “'+r.description+'” akan dipadam daripada '+formatMonth(state.selected)+'.');$('deleteDialog').showModal()}
 $('expenseForm').addEventListener('submit',e=>{e.preventDefault();let description=$('description').value.trim(),category=$('category').value.trim();if(!description||!category){toast('Sila isi butiran dan kategori.');return}
  const previous=rows().find(r=>r.id===editing);
- const record={...previous,id:editing||uid(),description,category,amount:toCents($('amount').value),paid:toCents($('paid').value),date:$('date').value,notes:$('notes').value.trim(),reference:$('reference').value.trim(),priority:$('priority').value,dueDate:$('dueDate').value,partialAllowed:$('partialAllowed').checked,receipts:previous?.receipts||[]};if(editing){const idx=rows().findIndex(r=>r.id===editing);if(idx>=0)rows()[idx]=record}else rows().push(record);
+ const record={...previous,id:editing||uid(),description,category,amount:toCents($('amount').value),paid:toCents($('paid').value),date:$('date').value,notes:$('notes').value.trim(),reference:$('reference').value.trim(),priority:$('priority').value,dueDate:$('dueDate').value,partialAllowed:$('partialAllowed').checked,mandatoryKey:$('recurring').checked?(previous?.mandatoryKey||'recurring-'+uid()):'',receipts:previous?.receipts||[]};if(editing){const idx=rows().findIndex(r=>r.id===editing);if(idx>=0)rows()[idx]=record}else rows().push(record);
  persist();refresh();$('editDialog').close();toast('Rekod telah disimpan.')});
 $('deleteForm').addEventListener('submit',e=>{e.preventDefault();state.months[state.selected]=rows().filter(r=>r.id!==deleting);persist();refresh();$('deleteDialog').close();toast('Rekod telah dipadam.')});
 $('addRow').onclick=()=>openEdit();$('amount').oninput=showEditBalance;$('paid').oninput=showEditBalance;
@@ -119,7 +110,7 @@ document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.c
 $('monthPicker').onchange=e=>{state.selected=e.target.value;persist();refresh(true)};
 $('newMonth').onclick=()=>{let [year,month]=state.selected.split('-').map(Number);month++;if(month>12){month=1;year++}$('newMonthValue').value=year+'-'+String(month).padStart(2,'0');$('copyMonth').checked=true;set('monthError','');$('monthDialog').showModal()};
 $('monthForm').addEventListener('submit',e=>{e.preventDefault();let k=$('newMonthValue').value;if(!validMonth(k)){set('monthError','Sila pilih bulan yang sah.');return}if(state.months[k]){set('monthError','Bulan ini sudah wujud. Pilih melalui senarai bulan.');return}
- let copied=$('copyMonth').checked?rows().map(r=>({...r,id:uid(),paid:0,date:'',reference:'',receipts:[],dueDate:'',partialAllowed:false})):[];state.months[k]=k>='2026-12'?ensureMandatory(copied,MANDATORY_EXPENSES):copied;state.incomes[k]=emptyIncome();state.selected=k;persist();refresh(true);$('monthDialog').close();toast('Bulan baharu telah dicipta.')});
+ const resetForMonth=r=>({...r,id:uid(),paid:0,date:'',reference:'',receipts:[],dueDate:'',partialAllowed:false});let copied=$('copyMonth').checked?rows().map(resetForMonth):[];const recurring=rows().filter(r=>r.mandatoryKey).map(resetForMonth);state.months[k]=ensureMandatory(copied,recurring);state.incomes[k]=emptyIncome();state.selected=k;persist();refresh(true);$('monthDialog').close();toast('Bulan baharu telah dicipta.')});
 ['search','categoryFilter','statusFilter'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',renderRows));
 document.querySelectorAll('.ptab').forEach(b=>b.addEventListener('click',()=>{$('statusFilter').value=b.dataset.status;$('categoryFilter').value='';$('search').value='';renderRows()}));
 for(const [id,field] of [['salaryInput','salary'],['extraInput','extra']])$(id).addEventListener('input',()=>{const el=$(id);if(!el.validity.valid)return;state.incomes[state.selected]={...income(),[field]:el.value===''?null:toCents(el.value)};persist();renderIncome()});

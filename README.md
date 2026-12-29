@@ -4,7 +4,14 @@ Pengurus bajet bulanan dengan rekod perbelanjaan, komitmen berulang, pendapatan,
 
 ## Cara jalankan
 
-Ekstrak atau klon repositori ini. Dengan Python 3, jalankan di folder projek:
+Klon atau muat turun repositori ini. Pasang Node.js 20+ dan Python 3. Jalankan di folder projek:
+
+```sh
+npm install
+npm run setup
+```
+
+Langkah ini menyediakan aset OCR/PDF daripada pakej versi tetap. Selepas itu, jalankan:
 
 ```sh
 python -m http.server 8765 --bind 127.0.0.1
@@ -24,4 +31,4 @@ OCR berjalan dalam pelayar dengan Tesseract.js dan PDF.js. Semak segala bacaan r
 - `app.js`: rekod, pendapatan, penapis dan pengurusan resit
 - `core.js`, `finance.js`: pengiraan
 - `data.js`: pemula data kosong
-- `receipt.js`, `vendor/`: pengecaman resit setempat
+- `receipt.js`, `scripts/setup-vendor.mjs`: pengecaman resit setempat dan pemasangan aset vendor

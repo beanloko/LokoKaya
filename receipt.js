@@ -17,7 +17,7 @@ function receiptFields(text){
 }
 const ReceiptStorage={
  db:null,
- async open(){if(this.db)return this.db;return new Promise((resolve,reject)=>{const request=indexedDB.open('belanja-bulanan-receipts',1);request.onupgradeneeded=()=>request.result.createObjectStore('receipts');request.onsuccess=()=>{this.db=request.result;resolve(this.db)};request.onerror=()=>reject(request.error)})},
+ async open(){if(this.db)return this.db;return new Promise((resolve,reject)=>{const request=indexedDB.open('lokokaya-public-receipts',1);request.onupgradeneeded=()=>request.result.createObjectStore('receipts');request.onsuccess=()=>{this.db=request.result;resolve(this.db)};request.onerror=()=>reject(request.error)})},
  async put(id,file){let db=await this.open();return new Promise((resolve,reject)=>{const tx=db.transaction('receipts','readwrite');tx.objectStore('receipts').put(file,id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})},
  async get(id){let db=await this.open();return new Promise((resolve,reject)=>{let r=db.transaction('receipts','readonly').objectStore('receipts').get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 };
