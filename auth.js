@@ -1,6 +1,6 @@
 // Public Firebase Web SDK configuration. Firestore server rules still enforce
 // owner-only access. Firestore is read solely as access gate and migration source.
-import {DriveStore,DRIVE_SCOPE} from './drive.js';
+import {DriveStore,DRIVE_SCOPE} from './drive.js?v=drive2';
 const config={
   apiKey:"AIzaSyCGiG7yKh-XrhWEpwy7Ifu5b2P74f4YTk4",
   authDomain:"lokokaya-737c3.firebaseapp.com",
@@ -29,12 +29,13 @@ try {
   const ownerDoc=doc(db,'private','owner');
   let loaded=false,connecting=false,bridge=null,store=null,ownerUid=null;
   let authReady=false,loginMessage='';
-  function errorMessage(e){
+  function errorMessage(e,stage='sambungan'){
     if(e.code==='permission-denied')return 'Akaun Google ini tidak dibenarkan mengakses LokoKaya.';
     if(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request')return 'Pengesahan Google dibatalkan. Sila cuba lagi.';
     if(e.code==='auth/user-mismatch')return 'Pilih akaun Google pemilik yang sama.';
     if(e.name==='DriveError')return e.message;
-    return 'Tidak dapat menyambung Google Drive. Semak internet dan kebenaran Google, kemudian cuba lagi.';
+    const code=typeof e.code==='string'&&/^(?:auth\/)?[a-z-]{1,70}$/.test(e.code)?' ('+e.code+')':'';
+    return 'Gagal pada langkah '+stage+code+'. Semak sambungan dan cuba lagi.';
   }
   const active=()=>!!ownerUid&&auth.currentUser?.uid===ownerUid;
   async function loadScripts(){
@@ -93,6 +94,7 @@ try {
   }
   async function connect(isReconnect=false){
     if(connecting||!authReady)return;
+    let stage='pengesahan Google';
     connecting=true;button.disabled=true;reconnect.disabled=true;
     if(!isReconnect)tell('Membuka pengesahan Google dan akses fail LokoKaya…');
     else status('Menyambung semula Google Drive…');
@@ -100,15 +102,18 @@ try {
       const provider=new GoogleAuthProvider();provider.addScope(DRIVE_SCOPE);
       provider.setCustomParameters({prompt:'consent',...(auth.currentUser?.email?{login_hint:auth.currentUser.email}:{})});
       const result=auth.currentUser?await reauthenticateWithPopup(auth.currentUser,provider):await signInWithPopup(auth,provider);
+      stage='penerimaan token Google Drive';
       const user=result.user,credential=GoogleAuthProvider.credentialFromResult(result);
       if(!credential?.accessToken)throw Error('Tiada token Google Drive.');
       if(auth.currentUser?.uid!==user.uid||!user.email)throw Error('Sesi berubah.');
       if(!isReconnect)tell('Menyemak akses pemilik…');
+      stage='semakan akses pemilik';
       const legacy=await getDocFromServer(ownerDoc);
       if(auth.currentUser?.uid!==user.uid)throw Error('Sesi berubah.');
       if(isReconnect&&user.uid!==ownerUid)throw Error('Akaun berubah.');
       ownerUid=user.uid;
       if(isReconnect){
+        stage='semakan akaun Drive';
         await store.verifyAccount(user.email,credential.accessToken);
         status('Google Drive disambungkan semula.');
         if(bridge.dirty())await bridge.flush();
@@ -116,15 +121,20 @@ try {
       }
       tell('Memeriksa rekod dan folder peribadi Google Drive…');
       store=new DriveStore(credential.accessToken);
+      stage='semakan akaun Drive';
       await store.verifyAccount(user.email);
+      stage='membuka folder Drive';
       const existing=await store.open();
+      stage='membaca rekod lama';
       const initial=existing?existing.state:legacy.exists()?JSON.parse(legacy.data().payload):null;
       bridge=makeBridge(initial,existing?.revision||0);
       window.LokoKayaCloud=bridge;
+      stage='memuatkan aplikasi';
       await loadScripts();loaded=true;
       if(!window.LokoKayaReady||!active())throw Error('Dashboard gagal dimuatkan.');
       // Establish Drive as the source of truth. Legacy Firestore data stays untouched.
       // Validate/normalize via the app before ever uploading a legacy payload.
+      stage='pemindahan rekod';
       if(!existing){bridge.queue(window.LokoKayaGetState());if(!await bridge.flush())throw Error('Pemindahan rekod belum selesai.');}
       else status('Rekod peribadi dimuatkan daripada Google Drive.');
       bridge.ready();
@@ -143,13 +153,13 @@ try {
         bridge.lock();hideDashboard();await signOut(auth);location.reload();
       };
     }catch(e){
-      const msg=errorMessage(e);
+      const msg=errorMessage(e,stage);
       if(isReconnect){status(msg,true,true);return}
       bridge?.lock();store?.clearToken();hideDashboard();
       if(e.code==='permission-denied'){loginMessage=msg;try{await signOut(auth)}catch{}}
       // Script globals cannot be safely initialized twice; reload before retry.
       if(loaded||window.LokoKayaCloud){tell(msg+' Muat semula halaman untuk mencuba lagi.');button.textContent='Muat semula halaman';button.onclick=()=>location.reload()}
-      else tell(msg);
+      else {tell(msg);button.textContent=auth.currentUser?'Sambung Google Drive':'Log masuk dengan Google';}
     }finally{connecting=false;button.disabled=false;reconnect.disabled=false}
   }
   button.onclick=()=>connect(false);reconnect.onclick=()=>connect(true);

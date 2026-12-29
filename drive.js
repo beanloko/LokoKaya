@@ -17,15 +17,15 @@ const sameEmail=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.trim().toLowe
 const receiptKey=async id=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id))),b=>b.toString(16).padStart(2,'0')).join('');
 function single(files,label){if(files.length>1)throw new DriveError('Terdapat lebih daripada satu '+label+'. Jangan padam atau tulis ganti sebelum menyemak Google Drive.');return files[0]||null;}
 export class DriveStore {
-  constructor(token,fetchFn=fetch){this.token=token;this.fetchFn=fetchFn;this.root=null;this.manifest=null;this.etag=null;this.receiptFolders=new Map();}
+  constructor(token,fetchFn=(url,options)=>fetch(url,options)){this.token=token;this.fetchFn=fetchFn;this.root=null;this.manifest=null;this.etag=null;this.receiptFolders=new Map();}
   clearToken(){this.token=null;}
   async request(url,opts={},token=this.token){
     if(!token)throw new DriveError('Sambung Google Drive semula.',401);
     const headers=new Headers(opts.headers||{});headers.set('Authorization','Bearer '+token);
-    const response=await this.fetchFn(url,{...opts,headers,cache:'no-store'});
+    let response;try{response=await this.fetchFn(url,{...opts,headers,cache:'no-store'});}catch{throw new DriveError('Rangkaian tidak dapat mencapai Google Drive API. Semak sambungan internet dan sekatan pelayar.');}
     if(!response.ok){
       let reason='';try{const j=await response.json();reason=j.error?.errors?.[0]?.reason||j.error?.status||'';}catch{}
-      const message=response.status===401?'Sesi Google Drive tamat. Sambung semula.':response.status===403?
+      const message=response.status===403&&['accessNotConfigured','SERVICE_DISABLED'].includes(reason)?'Google Drive API belum diaktifkan untuk projek LokoKaya.':response.status===403&&['insufficientPermissions','ACCESS_TOKEN_SCOPE_INSUFFICIENT'].includes(reason)?'Kebenaran fail Google Drive belum diberikan. Sambung semula.':response.status===401?'Sesi Google Drive tamat. Sambung semula.':response.status===403?
         'Google Drive menolak akses. Semak kebenaran aplikasi, Drive API dan ruang storan.':
         response.status===404?'Fail LokoKaya tidak ditemui. Semak Google Drive.':
         response.status===412?'Rekod di Google Drive telah berubah pada peranti lain.':
