@@ -1,5 +1,6 @@
-// Web SDK configuration is public. Authorization is enforced by Firestore Rules,
-// not by a client-side email comparison. No financial data is kept in this file.
+// Public Firebase Web SDK configuration. Firestore server rules still enforce
+// owner-only access. Firestore is read solely as access gate and migration source.
+import {DriveStore,DRIVE_SCOPE} from './drive.js';
 const config={
   apiKey:"AIzaSyCGiG7yKh-XrhWEpwy7Ifu5b2P74f4YTk4",
   authDomain:"lokokaya-737c3.firebaseapp.com",
@@ -8,122 +9,157 @@ const config={
   messagingSenderId:"332502185553"
 };
 const byId=id=>document.getElementById(id);
-const login=byId('loginScreen'),dashboard=byId('secureApp'),button=byId('googleLogin');
-const tell=message=>{byId('authStatus').textContent=message;};
-const status=(message,error=false)=>{
+const login=byId('loginScreen'),dashboard=byId('secureApp'),button=byId('googleLogin'),reconnect=byId('connectDrive');
+const tell=message=>{byId('authStatus').textContent=message};
+const status=(message,error=false,needsDrive=false)=>{
   byId('cloudStatus').textContent=message;
   document.querySelector('.sync-banner').dataset.state=error?'error':'ok';
-  byId('retrySync').hidden=!error;
+  byId('retrySync').hidden=!error||needsDrive;
+  reconnect.hidden=!needsDrive;
 };
-const hideDashboard=()=>{dashboard.hidden=true;dashboard.inert=true;login.hidden=false;};
-const revealDashboard=()=>{dashboard.inert=false;dashboard.hidden=false;login.hidden=true;};
+const hideDashboard=()=>{dashboard.hidden=true;dashboard.inert=true;login.hidden=false};
+const revealDashboard=()=>{dashboard.inert=false;dashboard.hidden=false;login.hidden=true};
 const base='https://www.gstatic.com/firebasejs/13.5.1/';
 try {
-  const [{initializeApp}, {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged,setPersistence,browserSessionPersistence}, {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp}]=await Promise.all([
+  const [{initializeApp}, {getAuth,GoogleAuthProvider,signInWithPopup,reauthenticateWithPopup,signOut,onAuthStateChanged,setPersistence,browserSessionPersistence}, {getFirestore,doc,getDocFromServer}]=await Promise.all([
     import(base+'firebase-app.js'),import(base+'firebase-auth.js'),import(base+'firebase-firestore.js')
   ]);
-  const app=initializeApp(config), auth=getAuth(app), db=getFirestore(app);
+  const app=initializeApp(config),auth=getAuth(app),db=getFirestore(app);
   await setPersistence(auth,browserSessionPersistence);
   const ownerDoc=doc(db,'private','owner');
-  let loaded=false, epoch=0, bridge=null, loginMessage='';
-  const provider=new GoogleAuthProvider();
-  provider.setCustomParameters({prompt:'select_account'});
-  button.onclick=async()=>{
-    button.disabled=true;tell('Membuka pengesahan Google…');
-    try{await signInWithPopup(auth,provider)}
-    catch(e){tell(e.code==='auth/popup-closed-by-user'?'Log masuk dibatalkan.':'Log masuk gagal. Semak sambungan dan cuba lagi.');button.disabled=false}
-  };
+  let loaded=false,connecting=false,bridge=null,store=null,ownerUid=null;
+  let authReady=false,loginMessage='';
+  function errorMessage(e){
+    if(e.code==='permission-denied')return 'Akaun Google ini tidak dibenarkan mengakses LokoKaya.';
+    if(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request')return 'Pengesahan Google dibatalkan. Sila cuba lagi.';
+    if(e.code==='auth/user-mismatch')return 'Pilih akaun Google pemilik yang sama.';
+    if(e.name==='DriveError')return e.message;
+    return 'Tidak dapat menyambung Google Drive. Semak internet dan kebenaran Google, kemudian cuba lagi.';
+  }
+  const active=()=>!!ownerUid&&auth.currentUser?.uid===ownerUid;
   async function loadScripts(){
     for(const name of ['data.js','core.js','finance.js','receipt.js','app.js']){
-      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./'+name;s.onload=resolve;s.onerror=()=>reject(Error('Gagal memuatkan '+name));document.head.append(s)});
+      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./'+name+'?v=drive1';s.onload=resolve;s.onerror=()=>reject(Error('Gagal memuatkan '+name));document.head.append(s)});
     }
   }
-  function makeBridge(user,snapshot){
-    let revision=snapshot.exists()?snapshot.data().revision:0;
-    let initial=snapshot.exists()?JSON.parse(snapshot.data().payload):null;
-    if(!Number.isSafeInteger(revision)||revision<0)throw Error('Format data awan tidak sah.');
-    let pending=null,running=null,timer=null,blocked=false,conflict=false;
-    const active=()=>!blocked&&auth.currentUser?.uid===user.uid;
-    const dirty=()=>!!(pending||running);
+  function makeBridge(initial,revision){
+    let pending=null,running=null,timer=null,blocked=false,conflict=false,ready=false,receiptOps=0;
+    const valid=()=>!blocked&&active();
+    const needsDrive=()=>!store.token;
+    const failure=err=>{
+      if(!valid())return;
+      if(err.status===401){store.clearToken();status('Sesi Google Drive tamat. Perubahan belum disimpan; sambung semula.',true,true);}
+      else if(err.status===412||err.isConflict){conflict=true;status('Rekod berubah pada peranti lain. Eksport sandaran sebelum muat semula.',true);}
+      else status((err.name==='DriveError'?err.message:'Penyegerakan gagal.')+' Perubahan masih dalam sesi ini. Cuba semula atau eksport sandaran.',true);
+    };
+    const dirty=()=>!!(pending||running||receiptOps);
     const queue=value=>{
-      if(!active())return false;
-      const payload=JSON.stringify(value);
-      pending=payload;clearTimeout(timer);
-      if(new TextEncoder().encode(payload).length>850000){status('Rekod melebihi had simpanan. Eksport sandaran dan kecilkan rekod sebelum mencuba lagi.',true);return false}
-      if(conflict){status('Rekod berubah pada peranti lain. Eksport sandaran sebelum muat semula untuk mengelakkan kehilangan data.',true);return false}
-      status('Perubahan menunggu penyegerakan…');timer=setTimeout(()=>flush(),450);return true;
+      if(!valid())return false;
+      pending=JSON.stringify(value);clearTimeout(timer);
+      if(conflict){status('Rekod berubah pada peranti lain. Eksport sandaran dahulu.',true);return false}
+      if(needsDrive()){status('Sambung semula Google Drive untuk menyimpan perubahan.',true,true);return false}
+      status('Perubahan menunggu penyegerakan…');
+      if(ready)timer=setTimeout(()=>flush(),450);
+      return true;
     };
     async function flush(){
       clearTimeout(timer);
       if(running){await running;return pending?flush():true}
-      if(!active()||conflict)return false;
-      if(!pending)return true;
-      const payload=pending;
-      if(new TextEncoder().encode(payload).length>850000)return false;
-      pending=null;
-      status('Menyimpan ke Firebase…');
+      if(!valid()||conflict||needsDrive())return false;
+      if(!pending)return !receiptOps;
+      const payload=pending;pending=null;
+      status('Menyimpan ke Google Drive…');
       running=(async()=>{
-        try {
-          const next=await runTransaction(db,async tx=>{
-            const current=await tx.get(ownerDoc);
-            const currentRev=current.exists()?current.data().revision:0;
-            if(!Number.isSafeInteger(currentRev)||currentRev!==revision){const err=Error('conflict');err.isConflict=true;throw err}
-            if(!active())throw Error('session-ended');
-            tx.set(ownerDoc,{payload,revision:revision+1,updatedAt:serverTimestamp()});
-            return revision+1;
-          });
-          revision=next;
-          if(active())status(pending?'Perubahan menunggu penyegerakan…':'Rekod disimpan dalam Firebase.');
-        }catch(error){
-          if(!pending)pending=payload;
-          conflict=error.isConflict===true;
-          if(active())status(conflict?'Rekod berubah pada peranti lain. Eksport sandaran sebelum muat semula.':'Gagal menyegerak. Data masih dalam sesi ini. Cuba semula atau eksport sandaran.',true);
-          return false;
-        }
-        return true;
+        try{
+          revision=await store.save(JSON.parse(payload),revision);
+          if(valid())status(pending?'Perubahan menunggu penyegerakan…':'Rekod disimpan dalam Google Drive.');
+          return true;
+        }catch(error){if(!pending)pending=payload;failure(error);return false}
       })();
       const result=await running;running=null;
-      if(result&&pending&&active())return flush();
-      return result;
+      if(result&&pending&&valid())return flush();
+      return result&&!receiptOps;
     }
-    addEventListener('beforeunload',event=>{if(active()&&dirty()){event.preventDefault();event.returnValue=''}});
+    async function withReceipt(fn){
+      if(!valid()||conflict||needsDrive())throw Error('Sambung semula Google Drive.');
+      receiptOps++;
+      try{return await fn()}catch(e){failure(e);throw e}finally{receiptOps--}
+    }
+    addEventListener('beforeunload',event=>{if(valid()&&dirty()){event.preventDefault();event.returnValue=''}});
     byId('retrySync').onclick=()=>flush();
-    return {initial,queue,flush,dirty,lock:()=>{blocked=true;clearTimeout(timer)}};
+    return {initial,queue,flush,dirty,ready:()=>{ready=true},putReceipt:(id,file,month,name)=>withReceipt(()=>store.putReceipt(id,file,month,name)),
+      getReceipt:id=>withReceipt(()=>store.getReceipt(id)),listReceipts:()=>withReceipt(()=>store.receipts()),
+      hasReceipt:(id,files)=>store.hasReceipt(id,files),lock:()=>{blocked=true;clearTimeout(timer);store.clearToken()}};
   }
-  onAuthStateChanged(auth,async user=>{
-    const generation=++epoch;
-    hideDashboard();
-    if(!user){
-      bridge?.lock();
-      if(loaded){location.reload();return}
-      tell(loginMessage||'Sila gunakan akaun Google anda.');loginMessage='';button.disabled=false;return
-    }
-    button.disabled=true;tell('Menyemak akses pemilik…');
+  async function connect(isReconnect=false){
+    if(connecting||!authReady)return;
+    connecting=true;button.disabled=true;reconnect.disabled=true;
+    if(!isReconnect)tell('Membuka pengesahan Google dan akses fail LokoKaya…');
+    else status('Menyambung semula Google Drive…');
     try{
-      // A server read (including a missing document) proves the account is
-      // permitted by the deployed server-side rules; do not open on cache hits.
-      const snap=await getDocFromServer(ownerDoc);
-      if(generation!==epoch||auth.currentUser?.uid!==user.uid)return;
-      if(loaded){location.reload();return}
-      bridge=makeBridge(user,snap);
-      window.LokoKayaCloud=bridge;loaded=true;
-      status(snap.exists()?'Rekod peribadi dimuatkan daripada Firebase.':'Sedia. Tambah rekod atau pulihkan sandaran.');
-      await loadScripts();
-      if(!window.LokoKayaReady)throw Error('Dashboard gagal dimuatkan.');
-      if(generation!==epoch||auth.currentUser?.uid!==user.uid){hideDashboard();return}
+      const provider=new GoogleAuthProvider();provider.addScope(DRIVE_SCOPE);
+      provider.setCustomParameters({prompt:'consent',...(auth.currentUser?.email?{login_hint:auth.currentUser.email}:{})});
+      const result=auth.currentUser?await reauthenticateWithPopup(auth.currentUser,provider):await signInWithPopup(auth,provider);
+      const user=result.user,credential=GoogleAuthProvider.credentialFromResult(result);
+      if(!credential?.accessToken)throw Error('Tiada token Google Drive.');
+      if(auth.currentUser?.uid!==user.uid||!user.email)throw Error('Sesi berubah.');
+      if(!isReconnect)tell('Menyemak akses pemilik…');
+      const legacy=await getDocFromServer(ownerDoc);
+      if(auth.currentUser?.uid!==user.uid)throw Error('Sesi berubah.');
+      if(isReconnect&&user.uid!==ownerUid)throw Error('Akaun berubah.');
+      ownerUid=user.uid;
+      if(isReconnect){
+        await store.verifyAccount(user.email,credential.accessToken);
+        status('Google Drive disambungkan semula.');
+        if(bridge.dirty())await bridge.flush();
+        return;
+      }
+      tell('Memeriksa rekod dan folder peribadi Google Drive…');
+      store=new DriveStore(credential.accessToken);
+      await store.verifyAccount(user.email);
+      const existing=await store.open();
+      const initial=existing?existing.state:legacy.exists()?JSON.parse(legacy.data().payload):null;
+      bridge=makeBridge(initial,existing?.revision||0);
+      window.LokoKayaCloud=bridge;
+      await loadScripts();loaded=true;
+      if(!window.LokoKayaReady||!active())throw Error('Dashboard gagal dimuatkan.');
+      // Establish Drive as the source of truth. Legacy Firestore data stays untouched.
+      // Validate/normalize via the app before ever uploading a legacy payload.
+      if(!existing){bridge.queue(window.LokoKayaGetState());if(!await bridge.flush())throw Error('Pemindahan rekod belum selesai.');}
+      else status('Rekod peribadi dimuatkan daripada Google Drive.');
+      bridge.ready();
+      byId('driveFolder').href='https://drive.google.com/drive/folders/'+encodeURIComponent(store.root);
+      tell('Memeriksa fail resit daripada versi lama…');
+      const migration=await window.LokoKayaMigrateReceipts().catch(()=>({missing:0,failed:1}));
+      if(!active())throw Error('Sesi berubah.');
+      if(migration.missing||migration.failed){
+        byId('storageStatus').textContent='Rekod disimpan dalam Google Drive. '+(migration.missing?migration.missing+' fail resit lama tidak ditemui pada peranti ini. ':'')+(migration.failed?'Sebahagian resit lama belum dapat disemak/disalin. ':'')+'Buka peranti asal dan sambung semula untuk memindahkan fail yang masih ada.';
+      }
       revealDashboard();
       byId('signOut').onclick=async()=>{
         if(bridge.dirty()&&!await bridge.flush()){
-          if(!confirm('Perubahan belum disimpan. Log keluar akan membuang perubahan sesi ini. Teruskan?'))return;
+          if(!confirm('Perubahan belum disimpan. Log keluar boleh membuang perubahan sesi ini. Teruskan?'))return;
         }
-        bridge.lock();hideDashboard();await signOut(auth);
+        bridge.lock();hideDashboard();await signOut(auth);location.reload();
       };
     }catch(e){
-      bridge?.lock();hideDashboard();
-      let message=e.code==='permission-denied'?'Akaun Google ini tidak dibenarkan mengakses LokoKaya.':'Tidak dapat mengesahkan akses atau memuatkan rekod. Sila cuba lagi.';
-      loginMessage=message;
-      try{await signOut(auth)}catch{}
-      tell(message);button.disabled=false;
-    }
+      const msg=errorMessage(e);
+      if(isReconnect){status(msg,true,true);return}
+      bridge?.lock();store?.clearToken();hideDashboard();
+      if(e.code==='permission-denied'){loginMessage=msg;try{await signOut(auth)}catch{}}
+      // Script globals cannot be safely initialized twice; reload before retry.
+      if(loaded||window.LokoKayaCloud){tell(msg+' Muat semula halaman untuk mencuba lagi.');button.textContent='Muat semula halaman';button.onclick=()=>location.reload()}
+      else tell(msg);
+    }finally{connecting=false;button.disabled=false;reconnect.disabled=false}
+  }
+  button.onclick=()=>connect(false);reconnect.onclick=()=>connect(true);
+  onAuthStateChanged(auth,user=>{
+    authReady=true;
+    if(loaded){if(!user||user.uid!==ownerUid){bridge?.lock();hideDashboard();location.reload()}return}
+    if(connecting)return;
+    hideDashboard();
+    button.textContent=user?'Sambung Google Drive':'Log masuk dengan Google';
+    tell(loginMessage||(user?'Akaun log masuk. Benarkan akses khusus fail LokoKaya dalam Google Drive untuk meneruskan.':'Sila gunakan akaun Google pemilik.'));
+    loginMessage='';button.disabled=false;
   });
 }catch(e){hideDashboard();tell('Modul log masuk tidak dapat dimuatkan. Muat semula halaman dan semak sambungan internet.')}

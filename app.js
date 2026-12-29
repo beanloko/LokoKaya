@@ -127,7 +127,7 @@ function renderReceiptHistory(r){
  const history=$('receiptHistory');history.replaceChildren();
  for(const a of r.receipts||[]){
   const el=document.createElement('div');el.className='receipt-entry';const left=document.createElement('div'),name=document.createElement('b'),details=document.createElement('small');name.textContent=a.name||'Resit';details.textContent=money(a.amount)+' · '+formatDate(a.date)+(a.reference?' · '+a.reference:'');left.append(name,details);
-  const button=action('Buka resit',async()=>{try{const file=await ReceiptStorage.get(a.id);if(!file){toast('Fail resit tidak tersedia pada peranti ini.');return}download(a.name||'resit',file,file.type||'application/octet-stream')}catch{toast('Resit tidak dapat dibuka.')}});el.append(left,button);history.append(el)
+  const button=action('Buka resit',async()=>{try{const file=await ReceiptStorage.get(a.id);if(!file){toast('Fail resit tidak ditemui dalam Google Drive. Semak peranti asal jika ini resit lama.');return}download(a.name||'resit',file,file.type||'application/octet-stream')}catch{toast('Resit tidak dapat dibuka.')}});el.append(left,button);history.append(el)
  }
 }
 function openReceipt(r){
@@ -165,12 +165,12 @@ $('receiptForm').addEventListener('submit',async e=>{
  if(mode==='existing'&&amount>r.paid){set('receiptError','Jumlah resit melebihi bayaran yang sudah direkod. Pilih tambah bayaran baharu atau betulkan jumlah.');return}
  if((r.receipts||[]).some(a=>reference?a.reference?.toLowerCase()===reference.toLowerCase():a.amount===amount&&a.date===date&&a.name===file.name)){set('receiptError','Resit dengan maklumat sama sudah direkodkan untuk perbelanjaan ini.');return}
  $('saveReceipt').disabled=true;set('receiptError','');const receiptId=uid();
- try {await ReceiptStorage.put(receiptId,file);const a={id:receiptId,name:file.name,amount,date,reference,mode};r.receipts=[...(r.receipts||[]),a];if(mode==='new')r.paid+=amount;r.date=date;r.reference=reference;const saved=persist();refresh();$('receiptDialog').close();toast(saved?'Fail resit disimpan pada peranti. Rekod bayaran sedang disegerakkan.':'Rekod dikemas kini dalam sesi ini; simpan sandaran kerana penyegerakan gagal.')}
- catch{set('receiptError','Fail tidak dapat disimpan pada peranti. Semak ruang storan atau rekod bayaran secara manual.')}
+ try {await ReceiptStorage.put(receiptId,file,month);const a={id:receiptId,name:file.name,amount,date,reference,mode};r.receipts=[...(r.receipts||[]),a];if(mode==='new')r.paid+=amount;r.date=date;r.reference=reference;const saved=persist();refresh();$('receiptDialog').close();toast(saved?'Fail resit disimpan dalam Google Drive. Rekod bayaran sedang disegerakkan.':'Rekod dikemas kini dalam sesi ini; simpan sandaran kerana penyegerakan gagal.')}
+ catch{set('receiptError','Fail tidak dapat disimpan dalam Google Drive. Semak sambungan, kebenaran dan ruang storan. Bayaran belum ditambah.')}
  finally{$('saveReceipt').disabled=false}
 });
 refresh(true);
-set('storageStatus','Rekod kewangan disegerakkan ke Firebase. Fail resit asal kekal pada peranti ini; sandaran JSON tidak merangkumi fail resit asal.');
+set('storageStatus','Rekod kewangan dan fail resit asal disimpan dalam Google Drive. Sandaran JSON tidak merangkumi fail resit asal.');
 // Migrate the former public edition only after explicit confirmation from the authenticated owner.
 if(cloud.initial===null){
  try {
@@ -178,7 +178,7 @@ if(cloud.initial===null){
    if(old){
      const imported=sanitize(JSON.parse(old));
      if(Object.values(imported.months).some(x=>x.length)||Object.values(imported.incomes).some(x=>x.salary!==null||x.extra!==null)){
-       if(confirm('Rekod daripada versi lama ditemui pada pelayar ini. Import ke akaun Firebase peribadi anda?')){
+       if(confirm('Rekod daripada versi lama ditemui pada pelayar ini. Import ke Google Drive peribadi anda?')){
          state=imported;persist();refresh(true);toast('Rekod lama dimuatkan. Semak status penyegerakan.');
        }
      }
@@ -187,4 +187,21 @@ if(cloud.initial===null){
 }
 
 
+window.LokoKayaGetState=()=>state;
+window.LokoKayaMigrateReceipts=async()=>{
+ const existing=await cloud.listReceipts();let missing=0,failed=0,copied=0;
+ const seen=new Set();
+ for(const [month,records] of Object.entries(state.months)){
+  for(const record of records)for(const a of record.receipts||[]){
+   if(seen.has(a.id))continue;seen.add(a.id);
+   if(await cloud.hasReceipt(a.id,existing))continue;
+   try{
+    const original=await LegacyReceiptStorage.get(a.id);
+    if(!original){missing++;continue}
+    await cloud.putReceipt(a.id,original,month,a.name||original.name);copied++;
+   }catch{failed++}
+  }
+ }
+ return {missing,failed,copied};
+};
 window.LokoKayaReady=true;

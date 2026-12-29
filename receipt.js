@@ -15,11 +15,16 @@ function receiptFields(text){
  if(amount===null){const hits=[...new Set(lines.filter(l=>/\b(?:RM|MYR)\s*\d/i.test(l)&&!/(balance|baki|tax|cukai|fee|caj|subtotal)/i.test(l)).map(parseRM).filter(n=>n!==null))];if(hits.length===1)amount=hits[0]}
  return {date,reference,amount};
 }
-const ReceiptStorage={
+const LegacyReceiptStorage={
  db:null,
  async open(){if(this.db)return this.db;return new Promise((resolve,reject)=>{const request=indexedDB.open('lokokaya-public-receipts',1);request.onupgradeneeded=()=>request.result.createObjectStore('receipts');request.onsuccess=()=>{this.db=request.result;resolve(this.db)};request.onerror=()=>reject(request.error)})},
  async put(id,file){let db=await this.open();return new Promise((resolve,reject)=>{const tx=db.transaction('receipts','readwrite');tx.objectStore('receipts').put(file,id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})},
  async get(id){let db=await this.open();return new Promise((resolve,reject)=>{let r=db.transaction('receipts','readonly').objectStore('receipts').get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+};
+// Originals from the old browser database remain untouched after migration.
+const ReceiptStorage={
+ async put(id,file,month){return window.LokoKayaCloud.putReceipt(id,file,month,file.name)},
+ async get(id){return window.LokoKayaCloud.getReceipt(id)}
 };
 let ocrLibPromise=null;
 function loadOcr(){if(window.Tesseract)return Promise.resolve(window.Tesseract);if(!ocrLibPromise)ocrLibPromise=new Promise((res,rej)=>{const s=document.createElement('script');s.src='./vendor/ocr/tesseract.min.js';s.onload=()=>res(window.Tesseract);s.onerror=()=>{ocrLibPromise=null;rej(Error('Modul OCR tidak dapat dimuatkan.'))};document.head.append(s)});return ocrLibPromise}
